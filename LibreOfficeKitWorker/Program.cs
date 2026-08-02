@@ -76,9 +76,8 @@ internal static class Program
         // ReSharper restore StringLiteralTypo
 
         Environment.SetEnvironmentVariable("UNODISABLELIBRARY", disabledLibs, EnvironmentVariableTarget.Process);
-        //Environment.SetEnvironmentVariable("G_MESSAGES_DEBUG", "all", EnvironmentVariableTarget.Process);
+        Environment.SetEnvironmentVariable("SAL_DISABLE_SYS_PRINTER", "1", EnvironmentVariableTarget.Process);
 
-        // 1. Define Options and Arguments using 2.0.8 canonical syntax
         var workerOption = new Option<bool>("--worker") { Description = "Start the application as a worker process.", Arity = ArgumentArity.ZeroOrOne };
 
         var pipeNameOption = new Option<string>("--pipename", "-p") { Description = "The name of the pipe for the worker process." };
@@ -155,7 +154,7 @@ internal static class Program
             var inputPath = inputFile.FullName;
             var outputPath = outputFile?.FullName ?? Path.ChangeExtension(inputPath, ".pdf");
 
-            return RunDirectConversion(inputPath, outputPath, installPath);
+            return RunDirectConversion(inputPath, outputPath, installPath, userProfilePath);
         });
 
         return await rootCommand.Parse(args).InvokeAsync();
@@ -180,7 +179,7 @@ internal static class Program
         Console.WriteLine(paddedVersion);
         Console.WriteLine("================================================================================");
         Console.WriteLine(" Developed by : Kees van Spelde ");
-        Console.WriteLine(" Source code : https://github.com ");
+        Console.WriteLine(" Source code : https://github.com/Sicos1977/LibreOfficeKit ");
         Console.WriteLine("================================================================================");
         Console.WriteLine();
     }
@@ -198,8 +197,9 @@ internal static class Program
     /// <param name="inputFile">The path to the input file to be converted. Must refer to an existing file.</param>
     /// <param name="outputFile">The path where the output PDF file will be saved. If null, the output file will have the same name as the input file with a .pdf extension.</param>
     /// <param name="installPath">Optional custom installation path for LibreOffice.</param>
+    /// <param name="userProfilePath">Optional custom user profile path for LibreOffice.</param>
     /// <returns>0 if the conversion succeeds; otherwise, 1.</returns>
-    private static int RunDirectConversion(string inputFile, string? outputFile, string? installPath = null)
+    private static int RunDirectConversion(string inputFile, string? outputFile, string? installPath = null, string? userProfilePath = null)
     {
         using var logger = new ConsoleLogger(minLevel: LogLevel.Debug);
 
@@ -217,7 +217,7 @@ internal static class Program
             }
 
             logger.LogInformation("Found LibreOffice at '{InstallPath}'", installPath);
-            using var office = Instance.Create(installPath, logger);
+            using var office = Instance.Create(installPath, logger, userProfilePath);
             using var document = office.DocumentLoad(inputFile);
             outputFile ??= Path.ChangeExtension(inputFile, ".pdf");
             var success = document.SaveAs(outputFile, "pdf");

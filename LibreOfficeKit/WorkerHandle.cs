@@ -489,6 +489,17 @@ internal class WorkerHandle : IAsyncDisposable
     }
     #endregion
 
+    #region Kill
+    /// <summary>
+    ///     Forcefully kills the worker process if it is still running, ignoring any exceptions that occur during killing.
+    /// </summary>
+    public void Kill()
+    {
+        if (!IsAlive) return;
+        KillProcess(_process);
+    }
+    #endregion
+
     #region KillProcess
     /// <summary>
     ///     Kills the given process, ignoring any exceptions that occur during killing. Used for cleanup of worker processes.

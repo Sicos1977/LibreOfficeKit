@@ -310,6 +310,7 @@ public class Converter : IAsyncDisposable
     /// <param name="timeout">Optional timeout for the conversion operation, when specified.</param>
     /// <param name="options">Optional <see cref="PdfOptions"/> controlling quality, compliance, security, and layout. When <c>null</c>, the LibreOffice defaults are used.</param>
     /// <param name="logger">Optional logger for the conversion operation. When <c>null</c>, the default logger is used (when set from the constructor).</param>
+    /// <param name="cancellationToken">When cancelled it will kill the worker process that is running the conversion.</param>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the timeout is less than or equal to zero.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the input file does not exist.</exception>
     /// <exception cref="LibreOfficeKit.Exceptions.TimeoutException">Thrown when the conversion times out.</exception>
@@ -319,7 +320,13 @@ public class Converter : IAsyncDisposable
     /// <remarks>
     ///     Default timeout is 60 minutes, which should be sufficient for even very large documents. Adjust as needed for your use case.
     /// </remarks>
-    public async Task ConvertToPdfAsync(string inputFile, string outputFile, TimeSpan? timeout = null, PdfOptions? options = null, ILogger? logger = null)
+    public async Task ConvertToPdfAsync(
+        string inputFile, 
+        string outputFile, 
+        TimeSpan? timeout = null, 
+        PdfOptions? options = null, 
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
     {
         if (_disposed) throw new ObjectDisposedException(GetType().FullName);
 
@@ -374,7 +381,8 @@ public class Converter : IAsyncDisposable
                         nameof(FileTypeNotSupportedException) => new FileTypeNotSupportedException($"PDF conversion failed '{response.Error ?? "Unknown error"}'"), _ => new ConversionFailedException($"PDF conversion failed '{response.Error ?? "Unknown error"}'")
                     };
                 }
-            }, deadline).ConfigureAwait(false);
+            }, deadline,
+            cancellationToken).ConfigureAwait(false);
 
             if (options?.Signature != null)
                 await SignPdfAsync(outputFile, options.Signature).ConfigureAwait(false);
@@ -472,15 +480,18 @@ public class Converter : IAsyncDisposable
 
     #region ExecuteOnWorkerAsync
     /// <summary>
-    ///     Acquires an available worker, spawning one if needed, and executes the action.
-    ///     If all workers are busy and maxInstances is reached, queues until one is free.
+    ///     Acquires an available worker, spawning one if needed, and executes the action. If all workers are busy and maxInstances is reached, queues until one is free.
     /// </summary>
     /// <param name="action">The action to execute on the worker.</param>
     /// <param name="deadline">The optional deadline for the operation. If specified, the operation will be canceled if it exceeds this time.</param>
-    private async Task ExecuteOnWorkerAsync(Func<WorkerHandle, Task> action, DateTime? deadline = null)
+    /// <param name="cancellationToken">The cancellation token to observe.</param>
+    private async Task ExecuteOnWorkerAsync(Func<WorkerHandle, Task> action, DateTime? deadline = null, CancellationToken cancellationToken = default)
     {
         WorkerHandle? worker = null;
         var workerFromWait = false;
+
+        using var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
+        var effectiveCancellationToken = linkedCancellationTokenSource.Token;
 
         try
         {
@@ -488,6 +499,8 @@ public class Converter : IAsyncDisposable
             {
                 while (worker == null)
                 {
+                    effectiveCancellationToken.ThrowIfCancellationRequested();
+
                     bool canSpawn;
                     lock (_scaleLock)
                     {
@@ -518,7 +531,7 @@ public class Converter : IAsyncDisposable
                             if (remaining <= TimeSpan.Zero)
                                 throw new TimeoutException("Conversion timed out.");
 
-                            var signaled = await _workerAvailable.WaitAsync(remaining, _cancellationTokenSource.Token).ConfigureAwait(false);
+                            var signaled = await _workerAvailable.WaitAsync(remaining, effectiveCancellationToken).ConfigureAwait(false);
                             if (!signaled)
                                 throw new TimeoutException("Conversion timed out.");
 
@@ -534,7 +547,7 @@ public class Converter : IAsyncDisposable
                         }
                         else
                         {
-                            await _workerAvailable.WaitAsync(_cancellationTokenSource.Token).ConfigureAwait(false);
+                            await _workerAvailable.WaitAsync(effectiveCancellationToken).ConfigureAwait(false);
                             if (!_availableWorkers.TryTake(out worker))
                             {
                                 // Race condition: semaphore was signaled but no worker available
@@ -551,12 +564,34 @@ public class Converter : IAsyncDisposable
             if (!worker.IsAlive)
             {
                 await RemoveWorkerAsync(worker).ConfigureAwait(false);
-                await ExecuteOnWorkerAsync(action, deadline).ConfigureAwait(false);
+                await ExecuteOnWorkerAsync(action, deadline, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
+            effectiveCancellationToken.ThrowIfCancellationRequested();
+
             worker.MarkBusy();
-            await action(worker).ConfigureAwait(false);
+            var actionTask = action(worker);
+            var cancellationTask = Task.Delay(Timeout.Infinite, effectiveCancellationToken);
+            var completedTask = await Task.WhenAny(actionTask, cancellationTask).ConfigureAwait(false);
+
+            if (completedTask == cancellationTask)
+            {
+                if (worker.IsAlive && cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning("Cancellation requested while worker '{PipeName}' is busy, killing worker", worker.PipeName);
+                    worker.Kill();
+                }
+
+                _ = actionTask.ContinueWith(t =>
+                {
+                    _ = t.Exception;
+                }, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+
+                throw new OperationCanceledException(effectiveCancellationToken);
+            }
+
+            await actionTask.ConfigureAwait(false);
         }
         finally
         {
@@ -564,23 +599,20 @@ public class Converter : IAsyncDisposable
             {
                 worker.MarkIdle();
                 _availableWorkers.Add(worker);
-                // Try to release - this may fail if semaphore is already at max, which can happen
-                // due to race conditions or if the worker was pre-spawned during initialization
+                
                 try
                 {
                     _workerAvailable.Release();
                 }
                 catch (SemaphoreFullException)
                 {
-                    // Semaphore is already at maximum - this is OK, it means the worker
-                    // was already counted in the semaphore (e.g., from initialization or a race condition)
                     _logger.LogTrace("Semaphore already at maximum when returning worker '{PipeName}' - this is expected in some scenarios", worker.PipeName);
                 }
             }
             else if (worker != null)
             {
                 await RemoveWorkerAsync(worker).ConfigureAwait(false);
-                // If we consumed a semaphore signal but the worker died, we need to release it back
+
                 if (workerFromWait)
                 {
                     try
