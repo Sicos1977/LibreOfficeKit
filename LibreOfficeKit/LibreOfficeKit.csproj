@@ -41,8 +41,16 @@
 • Preserve timeout behavior and existing conversion error handling</PackageReleaseNotes>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Content Include="LibreOffice.ico" />
+  </ItemGroup>
+
   <!-- README and optional icon -->
   <ItemGroup>
+    <None Include="..\LibreOffice.png">
+      <Pack>True</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
     <None Include="..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\icon.png" Pack="true" PackagePath="\" Condition="Exists('..\icon.png')" />
   </ItemGroup>
