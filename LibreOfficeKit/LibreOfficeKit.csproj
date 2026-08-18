@@ -12,7 +12,7 @@
     <!-- NuGet package metadata -->
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>LibreOfficeKit</PackageId>
-    <Version>1.1.3</Version>
+    <Version>1.1.4</Version>
     <Authors>Kees van Spelde</Authors>
     <Company>Magic-Sessions</Company>
     <Product>LibreOfficeKit</Product>
@@ -34,11 +34,7 @@
     <ApplicationIcon>LibreOffice.ico</ApplicationIcon>
     <PackageIcon>LibreOffice.png</PackageIcon>
     <Copyright>Kees van Spelde</Copyright>
-    <PackageReleaseNotes>• Add proper CancellationToken handling in Converter.ExecuteOnWorkerAsync
-• Cancel cleanly while waiting for an available worker (no forced kill)
-• Kill the active worker via WorkerHandle.Kill() when cancellation occurs during processing
-• Keep worker pool consistent after kill/removal and allow new workers to be spawned for subsequent requests
-• Preserve timeout behavior and existing conversion error handling</PackageReleaseNotes>
+    <PackageReleaseNotes>Added code to worker process so that it will terminate itself after 5 minutes when it gets no more ping requests</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
