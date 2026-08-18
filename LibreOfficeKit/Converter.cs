@@ -261,7 +261,8 @@ public class Converter : IAsyncDisposable
                 {
                     _logger.LogInformation("Hot-standby worker {Index}/{Total} spawned successfully", workerIndex + 1, minHotStandby);
                     _availableWorkers.Add(t.Result);
-                    _workerAvailable.Release();
+                    if (_workerAvailable.CurrentCount < _maxInstances)
+                        _workerAvailable.Release();
                     return;
                 }
 
@@ -540,7 +541,8 @@ public class Converter : IAsyncDisposable
                                 // Race condition: semaphore was signaled but no worker available
                                 // This can happen if another thread took the worker between signal and TryTake
                                 // Release the semaphore signal we consumed and retry
-                                _workerAvailable.Release();
+                                if (_workerAvailable.CurrentCount < _maxInstances)
+                                    _workerAvailable.Release();
                                 continue;
                             }
                             workerFromWait = true;
@@ -552,7 +554,8 @@ public class Converter : IAsyncDisposable
                             {
                                 // Race condition: semaphore was signaled but no worker available
                                 // Release the semaphore signal we consumed and retry
-                                _workerAvailable.Release();
+                                if (_workerAvailable.CurrentCount < _maxInstances)
+                                    _workerAvailable.Release();
                                 continue;
                             }
                             workerFromWait = true;
@@ -600,14 +603,8 @@ public class Converter : IAsyncDisposable
                 worker.MarkIdle();
                 _availableWorkers.Add(worker);
                 
-                try
-                {
+                if (_workerAvailable.CurrentCount < _maxInstances)
                     _workerAvailable.Release();
-                }
-                catch (SemaphoreFullException)
-                {
-                    _logger.LogTrace("Semaphore already at maximum when returning worker '{PipeName}' - this is expected in some scenarios", worker.PipeName);
-                }
             }
             else if (worker != null)
             {
@@ -615,14 +612,8 @@ public class Converter : IAsyncDisposable
 
                 if (workerFromWait)
                 {
-                    try
-                    {
+                    if (_workerAvailable.CurrentCount < _maxInstances)
                         _workerAvailable.Release();
-                    }
-                    catch (SemaphoreFullException)
-                    {
-                        _logger.LogTrace("Semaphore already at maximum when releasing signal for dead worker '{PipeName}'", worker.PipeName);
-                    }
                 }
                 _ = EnsureHotStandbyAsync();
             }

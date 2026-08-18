@@ -68,8 +68,12 @@ internal static class WorkerProcess
         
         ILogger logger = new PipeLogger("WorkerProcess", writer, logLevel);
 
+        var pingTimeout = TimeSpan.FromMinutes(5);
+        var pingPollInterval = TimeSpan.FromSeconds(5);
+        var lastPingUtc = DateTime.UtcNow;
+
         Instance? office;
-        
+
         try
         {
             logger.LogInformation("Initializing LibreOffice instance");
@@ -98,7 +102,28 @@ internal static class WorkerProcess
 
             while (true)
             {
-                var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                var readLineTask = reader.ReadLineAsync();
+
+                while (!readLineTask.IsCompleted)
+                {
+                    var completedTask = await Task.WhenAny(readLineTask, Task.Delay(pingPollInterval)).ConfigureAwait(false);
+                    if (completedTask == readLineTask)
+                        break;
+
+                    if (DateTime.UtcNow - lastPingUtc <= pingTimeout)
+                        continue;
+
+                    logger.LogWarning("No heartbeat ping received for '{TimeoutSeconds:F0}'s. Terminating worker.", pingTimeout.TotalSeconds);
+                    return 0;
+                }
+
+                var line = await readLineTask.ConfigureAwait(false);
+
+                if (line == null)
+                {
+                    logger.LogInformation("Host pipe disconnected. Terminating worker.");
+                    return 0;
+                }
 
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
@@ -126,6 +151,8 @@ internal static class WorkerProcess
                     default:
                         throw new Exception($"Received unknown request type: '{request?.GetType().Name}'");
                 }
+
+                lastPingUtc = DateTime.UtcNow;
             }
         }
         finally
