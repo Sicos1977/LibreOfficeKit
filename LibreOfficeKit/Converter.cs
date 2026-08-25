@@ -261,8 +261,15 @@ public class Converter : IAsyncDisposable
                 {
                     _logger.LogInformation("Hot-standby worker {Index}/{Total} spawned successfully", workerIndex + 1, minHotStandby);
                     _availableWorkers.Add(t.Result);
-                    if (_workerAvailable.CurrentCount < _maxInstances)
+                    try
+                    {
                         _workerAvailable.Release();
+                    }
+                    catch (SemaphoreFullException)
+                    {
+                        // Ignore if the semaphore is already at max count, which can happen in
+                        // rare race conditions when multiple threads are spawning workers simultaneously.
+                    }
                     return;
                 }
 
@@ -466,15 +473,24 @@ public class Converter : IAsyncDisposable
             throw new InvalidOperationException("LibreOffice installation path could not be resolved for PDF signing.");
 
         await SigningSemaphore.WaitAsync().ConfigureAwait(false);
+
         try
         {
             _logger.LogInformation("Signing PDF '{OutputFile}'", outputFile);
-            using var office = Instance.Create(installPath, _logger);
+            using var office = Instance.Create(installPath!, _logger);
             office.SignDocument(outputFile, certificate);
         }
         finally
         {
-            SigningSemaphore.Release();
+            try
+            {
+                SigningSemaphore.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+                // Ignore if the semaphore is already at max count, which can happen in
+                // rare race conditions when multiple threads are signing PDFs simultaneously.
+            } 
         }
     }
     #endregion
@@ -538,11 +554,16 @@ public class Converter : IAsyncDisposable
 
                             if (!_availableWorkers.TryTake(out worker))
                             {
-                                // Race condition: semaphore was signaled but no worker available
-                                // This can happen if another thread took the worker between signal and TryTake
-                                // Release the semaphore signal we consumed and retry
-                                if (_workerAvailable.CurrentCount < _maxInstances)
+                                try
+                                {
                                     _workerAvailable.Release();
+                                }
+                                catch (SemaphoreFullException)
+                                {
+                                    // Ignore if the semaphore is already at max count, which can happen in
+                                    // rare race conditions when multiple threads are spawning workers simultaneously.
+                                }
+
                                 continue;
                             }
                             workerFromWait = true;
@@ -552,10 +573,16 @@ public class Converter : IAsyncDisposable
                             await _workerAvailable.WaitAsync(effectiveCancellationToken).ConfigureAwait(false);
                             if (!_availableWorkers.TryTake(out worker))
                             {
-                                // Race condition: semaphore was signaled but no worker available
-                                // Release the semaphore signal we consumed and retry
-                                if (_workerAvailable.CurrentCount < _maxInstances)
+                                try
+                                {
                                     _workerAvailable.Release();
+                                }
+                                catch (SemaphoreFullException)
+                                {
+                                    // Ignore if the semaphore is already at max count, which can happen in
+                                    // rare race conditions when multiple threads are spawning workers simultaneously.
+                                }
+
                                 continue;
                             }
                             workerFromWait = true;
@@ -603,8 +630,15 @@ public class Converter : IAsyncDisposable
                 worker.MarkIdle();
                 _availableWorkers.Add(worker);
                 
-                if (_workerAvailable.CurrentCount < _maxInstances)
+                try
+                {
                     _workerAvailable.Release();
+                }
+                catch (SemaphoreFullException)
+                {
+                    // Ignore if the semaphore is already at max count, which can happen in
+                    // rare race conditions when multiple threads are spawning workers simultaneously.
+                }
             }
             else if (worker != null)
             {
@@ -612,8 +646,15 @@ public class Converter : IAsyncDisposable
 
                 if (workerFromWait)
                 {
-                    if (_workerAvailable.CurrentCount < _maxInstances)
+                    try
+                    {
                         _workerAvailable.Release();
+                    }
+                    catch (SemaphoreFullException)
+                    {
+                        // Ignore if the semaphore is already at max count, which can happen in
+                        // rare race conditions when multiple threads are spawning workers simultaneously.
+                    }
                 }
                 _ = EnsureHotStandbyAsync();
             }
@@ -779,7 +820,15 @@ public class Converter : IAsyncDisposable
             if (worker != null)
             {
                 _availableWorkers.Add(worker);
-                _workerAvailable.Release();
+                try
+                {
+                    _workerAvailable.Release();
+                }
+                catch (SemaphoreFullException)
+                {
+                    // Ignore if the semaphore is already at max count, which can happen in
+                    // rare race conditions when multiple threads are spawning workers simultaneously.
+                }
             }
             else
             {
