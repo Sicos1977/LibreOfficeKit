@@ -477,7 +477,7 @@ public class Converter : IAsyncDisposable
         try
         {
             _logger.LogInformation("Signing PDF '{OutputFile}'", outputFile);
-            using var office = Instance.Create(installPath!, _logger);
+            using var office = Instance.Create(installPath, _logger);
             office.SignDocument(outputFile, certificate);
         }
         finally

@@ -265,6 +265,16 @@ internal delegate IntPtr LokGetVersionInfoFunction(IntPtr pOffice);
 internal delegate int LokDocSaveAsFunction(IntPtr pDocument, IntPtr pUrl, IntPtr pFormat, IntPtr pFilterOptions);
 
 /// <summary>
+///     Delegate for <c>LibreOfficeKitDocumentClass.postWindow</c>.
+/// </summary>
+/// <param name="pDocument">Pointer to the LibreOfficeKitDocument instance.</param>
+/// <param name="nWindowId">The dialog or window identifier.</param>
+/// <param name="nAction">The action code to send to the window.</param>
+/// <param name="pData">Pointer to a UTF-8 encoded string with additional data, or null.</param>
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate void LokDocPostWindowFunction(IntPtr pDocument, uint nWindowId, int nAction, IntPtr pData);
+
+/// <summary>
 ///     Delegate for <c>LibreOfficeKitClass.setDocumentPassword</c>.
 /// </summary>
 /// <param name="pOffice">Pointer to the LibreOfficeKit instance.</param>
@@ -371,6 +381,16 @@ internal delegate int LokDocSaveAsFunction(
     [MarshalAs(UnmanagedType.LPUTF8Str)] string url,
     [MarshalAs(UnmanagedType.LPUTF8Str)] string format,
     [MarshalAs(UnmanagedType.LPUTF8Str)] string? filterOptions);
+
+/// <summary>
+///     Delegate for <c>LibreOfficeKitDocumentClass.postWindow</c>.
+/// </summary>
+/// <param name="pDocument">Pointer to the LibreOfficeKitDocument instance.</param>
+/// <param name="nWindowId">The dialog or window identifier.</param>
+/// <param name="nAction">The action code to send to the window.</param>
+/// <param name="pData">Pointer to a UTF-8 encoded string with additional data, or null.</param>
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+internal delegate void LokDocPostWindowFunction(IntPtr pDocument, uint nWindowId, int nAction, IntPtr pData);
 
 /// <summary>
 ///     Delegate for <c>LibreOfficeKitClass.setDocumentPassword</c>.

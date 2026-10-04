@@ -133,6 +133,22 @@ public class PdfOptions
     public string? PageRange { get; set; }
 
     /// <summary>
+    ///     Gets or sets the paper format for the PDF output.
+    /// </summary>
+    /// <remarks>
+    ///     When set to <see cref="PageFormat.Undefined" />, the source document page format is used.
+    /// </remarks>
+    public PageFormat PaperFormat { get; set; } = PageFormat.Undefined;
+
+    /// <summary>
+    ///     Gets or sets the paper orientation for the PDF output.
+    /// </summary>
+    /// <remarks>
+    ///     When <c>null</c>, the source document orientation is used.
+    /// </remarks>
+    public PageOrientation? PaperOrientation { get; set; }
+
+    /// <summary>
     ///     Gets or sets the initial viewer panel state.
     /// </summary>
     public InitialView InitialView { get; set; } = InitialView.Default;
@@ -311,11 +327,55 @@ public class PdfOptions
         if (!string.IsNullOrEmpty(PageRange))
             parts.Add($"PageRange={PageRange}");
 
+        // Page size
+        if (PaperFormat != PageFormat.Undefined)
+            parts.Add($"PageSize={PageFormatToFilterValue(PaperFormat)}");
+        if (PaperOrientation.HasValue)
+            parts.Add($"PageOrientation={PageOrientationToFilterValue(PaperOrientation.Value)}");
+
         // Initial view
         if (InitialView != InitialView.Default)
             parts.Add($"InitialView={(int)InitialView}");
 
         return string.Join(",", parts);
+    }
+    #endregion
+
+    #region PageFormatToFilterValue
+    /// <summary>
+    ///     Converts the page format enum to a LibreOffice filter value.
+    /// </summary>
+    private static string PageFormatToFilterValue(PageFormat format)
+    {
+        return format switch
+        {
+            PageFormat.Letter => "Letter",
+            PageFormat.Legal => "Legal",
+            PageFormat.Tabloid => "Tabloid",
+            PageFormat.Ledger => "Ledger",
+            PageFormat.A0 => "A0",
+            PageFormat.A1 => "A1",
+            PageFormat.A2 => "A2",
+            PageFormat.A3 => "A3",
+            PageFormat.A4 => "A4",
+            PageFormat.A5 => "A5",
+            _ => "Undefined"
+        };
+    }
+    #endregion
+
+    #region PageOrientationToFilterValue    
+    /// <summary>
+    ///     Converts the page orientation enum to a LibreOffice filter value.
+    /// </summary>
+    private static string PageOrientationToFilterValue(PageOrientation orientation)
+    {
+        return orientation switch
+        {
+            PageOrientation.Portrait => "Portrait",
+            PageOrientation.Landscape => "Landscape",
+            _ => "Portrait"
+        };
     }
     #endregion
 

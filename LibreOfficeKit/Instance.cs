@@ -880,25 +880,25 @@ internal sealed class Instance : IDisposable
         var filterName = GetFilterName(inputFileInfo);
         _logger?.LogDebug("Resolved filter name '{FilterName}' for file '{InputFile}'", filterName ?? "(auto-detect)", inputFileInfo.Name);
 
+        var optionsList = new List<string>
+        {
+            "ReadOnly=true",
+            "OpenNewView=true",
+            "Hidden=true",
+            "Silent=true",
+            "UpdateDocMode=0",
+            "MacroExecutionMode=0",
+            "InteractionHandler=0",
+            "Batch=1"
+        };
+
         //var optionsList = new List<string> 
         //{ 
         //    "ReadOnly=true",
         //    "OpenNewView=true",
         //    "Hidden=true",
-        //    "Silent=true",
-        //    "UpdateDocMode=0",
-        //    "MacroExecutionMode=0",
-        //    "InteractionHandler=0",
-        //    "Batch=1"          
+        //    "Silent=true"
         //};
-
-        var optionsList = new List<string> 
-        { 
-            "ReadOnly=true",
-            "OpenNewView=true",
-            "Hidden=true",
-            "Silent=true"
-        };
 
         if (!string.IsNullOrEmpty(filterName)) optionsList.Add($"FilterName={filterName}");
 
