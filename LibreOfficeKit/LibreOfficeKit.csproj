@@ -12,7 +12,7 @@
     <!-- NuGet package metadata -->
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>LibreOfficeKit</PackageId>
-    <Version>1.1.5</Version>
+    <Version>1.1.6</Version>
     <Authors>Kees van Spelde</Authors>
     <Company>Magic-Sessions</Company>
     <Product>LibreOfficeKit</Product>
@@ -34,7 +34,7 @@
     <ApplicationIcon>LibreOffice.ico</ApplicationIcon>
     <PackageIcon>LibreOffice.png</PackageIcon>
     <Copyright>Kees van Spelde</Copyright>
-    <PackageReleaseNotes>Added code to worker process so that it will terminate itself after 5 minutes when it gets no more ping requests</PackageReleaseNotes>
+    <PackageReleaseNotes>- Added options to set page format and orientation</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
