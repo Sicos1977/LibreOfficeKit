@@ -232,13 +232,6 @@ Browse the complete API documentation:
 
 For detailed documentation, advanced usage patterns, and source code, visit the [GitHub repository](https://github.com/Sicos1977/LibreOfficeKit).
 
-### Specialized Documentation
-
-- [OPTIONAL_FEATURES.md](https://github.com/Sicos1977/LibreOfficeKit/blob/main/LibreOfficeKit/OPTIONAL_FEATURES.md) - Detailed optional features guide
-- [STRING_MARSHALLING.md](https://github.com/Sicos1977/LibreOfficeKit/blob/main/LibreOfficeKit/STRING_MARSHALLING.md) - String marshalling implementation details
-- [LOGGING_REFACTORING.md](https://github.com/Sicos1977/LibreOfficeKit/blob/main/LibreOfficeKit/LOGGING_REFACTORING.md) - Logging architecture
-- [DEBUGGING_HANGS.md](https://github.com/Sicos1977/LibreOfficeKit/blob/main/LibreOfficeKit/DEBUGGING_HANGS.md) - Hang debugging guide
-
 ## Prerequisites
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
