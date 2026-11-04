@@ -138,7 +138,7 @@ public class PdfOptions
     /// <remarks>
     ///     When set to <see cref="PageFormat.Undefined" />, the source document page format is used.
     /// </remarks>
-    public PageFormat PaperFormat { get; set; } = PageFormat.Undefined;
+    public PageFormat PageFormat { get; set; } = PageFormat.Undefined;
 
     /// <summary>
     ///     Gets or sets the paper orientation for the PDF output.
@@ -146,7 +146,7 @@ public class PdfOptions
     /// <remarks>
     ///     When <c>null</c>, the source document orientation is used.
     /// </remarks>
-    public PageOrientation? PaperOrientation { get; set; }
+    public PageOrientation? PageOrientation { get; set; }
 
     /// <summary>
     ///     Gets or sets the initial viewer panel state.
@@ -328,10 +328,10 @@ public class PdfOptions
             parts.Add($"PageRange={PageRange}");
 
         // Page size
-        if (PaperFormat != PageFormat.Undefined)
-            parts.Add($"PageSize={PageFormatToFilterValue(PaperFormat)}");
-        if (PaperOrientation.HasValue)
-            parts.Add($"PageOrientation={PageOrientationToFilterValue(PaperOrientation.Value)}");
+        if (PageFormat != PageFormat.Undefined)
+            parts.Add($"PageSize={PageFormatToFilterValue(PageFormat)}");
+        if (PageOrientation.HasValue)
+            parts.Add($"PageOrientation={PageOrientationToFilterValue(PageOrientation.Value)}");
 
         // Initial view
         if (InitialView != InitialView.Default)
@@ -372,8 +372,8 @@ public class PdfOptions
     {
         return orientation switch
         {
-            PageOrientation.Portrait => "Portrait",
-            PageOrientation.Landscape => "Landscape",
+            Enums.PageOrientation.Portrait => "Portrait",
+            Enums.PageOrientation.Landscape => "Landscape",
             _ => "Portrait"
         };
     }

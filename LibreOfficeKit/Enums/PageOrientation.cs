@@ -1,5 +1,5 @@
 //
-// PaperOrientation.cs
+// PageOrientation.cs
 //
 // Author: Kees van Spelde <sicos2002@hotmail.com>
 //
@@ -27,7 +27,7 @@
 namespace LibreOfficeKit.Enums;
 
 /// <summary>
-///     Specifies the paper orientation for PDF output.
+///     Specifies the page orientation for PDF output.
 /// </summary>
 public enum PageOrientation
 {
