@@ -12,7 +12,7 @@
     <!-- NuGet package metadata -->
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>LibreOfficeKit</PackageId>
-    <Version>1.1.7</Version>
+    <Version>1.1.8</Version>
     <Authors>Kees van Spelde</Authors>
     <Company>Magic-Sessions</Company>
     <Product>LibreOfficeKit</Product>
@@ -34,7 +34,8 @@
     <ApplicationIcon>LibreOffice.ico</ApplicationIcon>
     <PackageIcon>LibreOffice.png</PackageIcon>
     <Copyright>Kees van Spelde</Copyright>
-    <PackageReleaseNotes>- Added options to set page format and orientation</PackageReleaseNotes>
+    <PackageReleaseNotes>- Fixed 'The stream is currently in use by a previous operation on the stream' error caused by concurrent writes to the worker pipe
+- Worker is now killed on timeout so it is never reused while a previous request is still running</PackageReleaseNotes>
   </PropertyGroup>
 
   <ItemGroup>
