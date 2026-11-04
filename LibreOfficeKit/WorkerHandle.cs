@@ -67,6 +67,11 @@ internal class WorkerHandle : IAsyncDisposable
     private int _messageId;
 
     /// <summary>
+    ///     Ensures only one write operation at a time is executed on the pipe writer.
+    /// </summary>
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    /// <summary>
     ///     Dictionary tracking pending requests by their RequestId.
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int, PendingRequest> _pendingRequests = new();
@@ -223,8 +228,7 @@ internal class WorkerHandle : IAsyncDisposable
     /// </remarks>
     private async Task<T> SendRequestAsync<T>(WorkerRequest request, TimeSpan timeout) where T : WorkerResponse
     {
-        _messageId += 1;
-        request.Id = _messageId;
+        request.Id = Interlocked.Increment(ref _messageId);
 
         var pending = new PendingRequest(request.GetType().Name, timeout);
 
@@ -237,8 +241,17 @@ internal class WorkerHandle : IAsyncDisposable
         {
             _logger.LogTrace("Sending '{RequestType}' to worker '{PipeName}' with RequestId '{RequestId}'", request.GetType().Name, PipeName, request.Id);
             var json = IpcSerializer.Serialize(request);
-            await _writer.WriteLineAsync(json).ConfigureAwait(false);
-            await _writer.FlushAsync().ConfigureAwait(false);
+
+            await _writeLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _writer.WriteLineAsync(json).ConfigureAwait(false);
+                await _writer.FlushAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
 
             // Wait for the response via callback (TaskCompletionSource)
             using var cancellationTokenSource = new CancellationTokenSource(timeout);

@@ -607,9 +607,9 @@ public class Converter : IAsyncDisposable
 
             if (completedTask == cancellationTask)
             {
-                if (worker.IsAlive && cancellationToken.IsCancellationRequested)
+                if (worker.IsAlive)
                 {
-                    _logger.LogWarning("Cancellation requested while worker '{PipeName}' is busy, killing worker", worker.PipeName);
+                    _logger.LogWarning("Cancellation or timeout while worker '{PipeName}' is busy, killing worker", worker.PipeName);
                     worker.Kill();
                 }
 
