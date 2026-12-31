@@ -35,7 +35,7 @@ conversions, this project uses a **process pool** architecture:
 | Project                  | Type          | Target          | Description                                                        |
 |--------------------------|---------------|-----------------|--------------------------------------------------------------------|
 | `LibreOfficeKit`         | Class Library | .NET Standard 2.0 | Core library: Converter, WorkerProcess, IPC, LOK bindings, Enums |
-| `LibreOfficeKitWorker  ` | Console App   | .NET 10         | Worker entry point and optional standalone demo                    |
+| `LibreOfficeKitWorker`   | Console App   | .NET 10         | Worker entry point and optional standalone demo                    |
 | `LibreOfficeTest`        | Test Project  | .NET 10         | MSTest integration tests                                           |
 
 ### `LibreOfficeKitWorker` (Console App)
