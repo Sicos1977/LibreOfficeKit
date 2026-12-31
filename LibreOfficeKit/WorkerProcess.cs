@@ -137,7 +137,7 @@ internal static class WorkerProcess
                         break;
 
                     case ConvertRequest convert:
-                        await HandleConvertAsync(office, convert, writer).ConfigureAwait(false);
+                        await HandleConvertAsync(office, convert, writer, installPath, userProfilePath, logger).ConfigureAwait(false);
                         break;
 
                     case ReadyRequest:
@@ -179,10 +179,24 @@ internal static class WorkerProcess
     /// <param name="office">The active LibreOffice instance.</param>
     /// <param name="request">The conversion request containing input/output paths and optional filter options.</param>
     /// <param name="writer">The stream writer for sending the response.</param>
-    private static async Task HandleConvertAsync(Instance office, ConvertRequest request, StreamWriter writer)
+    /// <param name="installPath">The LibreOffice program directory.</param>
+    /// <param name="userProfilePath">The optional parent directory for temporary profiles.</param>
+    /// <param name="logger">The worker logger.</param>
+    private static async Task HandleConvertAsync(Instance office, ConvertRequest request, StreamWriter writer, string installPath, string? userProfilePath, ILogger logger)
     {
         try
         {
+            if (OfficeDocumentType.RequiresWindowsWorkaround(request.InputFile, office.ProductVersion,
+                    System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)))
+            {
+                logger.LogInformation("Using the Windows LibreOffice command-line workaround for '{InputFile}'", request.InputFile);
+                _ = OfficeDocumentType.GetStreamExtension(request.InputFile);
+                WindowsOfficeCli.Convert(installPath, userProfilePath, request.InputFile, request.OutputFile, request.CliFilterOptions, request.CliWorkspace, request.CliStagingFile,
+                    () => logger.LogDebug("Windows LibreOffice command-line process started"));
+                await SendAsync(writer, new ConvertResponse(true), request.Id).ConfigureAwait(false);
+                return;
+            }
+
             using var document = office.DocumentLoad(request.InputFile);
             var success = document.SaveAs(request.OutputFile, SaveFormat.Pdf, request.FilterOptions);
 

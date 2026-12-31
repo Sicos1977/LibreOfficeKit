@@ -30,6 +30,7 @@ using Microsoft.Extensions.Logging;
 namespace LibreOfficeTest;
 
 [TestClass]
+[DoNotParallelize]
 public class ConverterTests
 {
     #region Fields
@@ -67,6 +68,25 @@ public class ConverterTests
         {
             Environment.SetEnvironmentVariable("LOK_WORKER_STARTUP_DELAY_MS", previousDelay);
         }
+    }
+
+    [TestMethod]
+    [Timeout(60000)]
+    public async Task RecycleAsync_ReplacesTheWorkers()
+    {
+        var workerPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, @"..\..\..\..\LibreOfficeKitWorker\bin\Debug\net10.0\LibreOfficeKitWorker.exe"));
+        var inputFile = Path.Combine(_tempDirectory.FullName, "recycle.txt");
+        var outputFile = Path.Combine(_tempDirectory.FullName, "recycle.pdf");
+        await File.WriteAllTextAsync(inputFile, "recycle");
+
+        await using var converter = new Converter(1, 1, TimeSpan.FromMinutes(5), workerPath);
+        await converter.ConvertToPdfAsync(inputFile, outputFile);
+        File.Delete(outputFile);
+
+        await converter.RecycleAsync();
+        await converter.ConvertToPdfAsync(inputFile, outputFile, TimeSpan.FromSeconds(30));
+
+        Assert.IsTrue(File.Exists(outputFile));
     }
 
     [TestMethod]

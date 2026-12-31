@@ -106,6 +106,8 @@ internal class WorkerHandle : IAsyncDisposable
     /// </summary>
     private bool _disposed;
 
+    private volatile bool _killRequested;
+
     /// <summary>
     ///     Logger for this worker handle.
     /// </summary>
@@ -126,7 +128,7 @@ internal class WorkerHandle : IAsyncDisposable
     /// <summary>
     ///     Gets a value indicating whether the worker process is still alive.
     /// </summary>
-    public bool IsAlive => !_disposed && !_process.HasExited;
+    public bool IsAlive => !_disposed && !_killRequested && !_process.HasExited;
 
     /// <summary>
     ///     Gets the duration the worker has been idle. Returns <see cref="TimeSpan.Zero" /> if busy.
@@ -242,18 +244,6 @@ internal class WorkerHandle : IAsyncDisposable
             _logger.LogTrace("Sending '{RequestType}' to worker '{PipeName}' with RequestId '{RequestId}'", request.GetType().Name, PipeName, request.Id);
             var json = IpcSerializer.Serialize(request);
 
-            await _writeLock.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await _writer.WriteLineAsync(json).ConfigureAwait(false);
-                await _writer.FlushAsync().ConfigureAwait(false);
-            }
-            finally
-            {
-                _writeLock.Release();
-            }
-
-            // Wait for the response via callback (TaskCompletionSource)
             using var cancellationTokenSource = new CancellationTokenSource(timeout);
 #if NETSTANDARD2_0
             using var registration = cancellationTokenSource.Token.Register(() =>
@@ -264,6 +254,13 @@ internal class WorkerHandle : IAsyncDisposable
                 if (_pendingRequests.TryRemove(request.Id, out var timedOutPending))
                     timedOutPending.TaskCompletionSource.TrySetException(new TimeoutException($"Worker did not respond to '{timedOutPending.RequestType}' within {timeout}"));
             });
+
+            // A hung worker does not read the pipe, which blocks the write, so the timeout has to cover it as well
+            var writeTask = WriteLineAsync(json);
+            if (await Task.WhenAny(writeTask, pending.TaskCompletionSource.Task).ConfigureAwait(false) == writeTask)
+                await writeTask.ConfigureAwait(false);
+            else
+                _ = writeTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
 
             var response = await pending.TaskCompletionSource.Task.ConfigureAwait(false);
 
@@ -285,6 +282,26 @@ internal class WorkerHandle : IAsyncDisposable
         finally
         {
             _pendingRequests.TryRemove(request.Id, out _);
+        }
+    }
+    #endregion
+
+    #region WriteLineAsync
+    /// <summary>
+    ///     Writes one message to the pipe.
+    /// </summary>
+    /// <param name="line">The serialized message.</param>
+    private async Task WriteLineAsync(string line)
+    {
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await _writer.WriteLineAsync(line).ConfigureAwait(false);
+            await _writer.FlushAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
         }
     }
     #endregion
@@ -474,6 +491,11 @@ internal class WorkerHandle : IAsyncDisposable
             var response = await SendRequestAsync<ConvertResponse>(request, timeout).ConfigureAwait(false);
             return response;
         }
+        catch (TimeoutException)
+        {
+            Kill();
+            throw;
+        }
         catch (Exception exception)
         {
             _logger.LogDebug(exception, "Convert to PDF request to worker '{PipeName}' failed", PipeName);
@@ -509,6 +531,7 @@ internal class WorkerHandle : IAsyncDisposable
     public void Kill()
     {
         if (!IsAlive) return;
+        _killRequested = true;
         KillProcess(_process);
     }
     #endregion
@@ -527,18 +550,35 @@ internal class WorkerHandle : IAsyncDisposable
         try
         {
 #if NETSTANDARD2_0
-            process.Kill();
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
+            {
+                using var taskkill = Process.Start(new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                    Arguments = $"/PID {process.Id} /T /F",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }) ?? throw new InvalidOperationException("Could not start taskkill to terminate the worker process tree.");
+                taskkill.BeginOutputReadLine();
+                taskkill.BeginErrorReadLine();
+                taskkill.WaitForExit();
+                if (taskkill.ExitCode != 0 && !process.HasExited)
+                    throw new InvalidOperationException($"Failed to terminate the worker process tree (taskkill exit code {taskkill.ExitCode}).");
+            }
+            else
+                process.Kill();
 #else
             process.Kill(true);
 #endif
+            if (!process.WaitForExit(5000))
+                _logger.LogWarning("Worker '{PipeName}' did not exit after being killed", PipeName);
         }
         catch (Exception exception)
         {
-            _logger.LogDebug(exception, "Error killing worker '{PipeName}'", PipeName);
+            _logger.LogWarning(exception, "Error killing worker '{PipeName}' and its child processes", PipeName);
         }
-
-        _process.Dispose();
-
     }
     #endregion
 
@@ -598,14 +638,28 @@ internal class WorkerHandle : IAsyncDisposable
         // Dispose managed resources
         _cancellationTokenSource.Dispose();
         _reader.Dispose();
+        _process.Dispose();
 
+        try
+        {
 #if NETSTANDARD2_0
-        _writer.Dispose();
-        _pipe.Dispose();
+            _writer.Dispose();
 #else
-        await _writer.DisposeAsync().ConfigureAwait(false);
-        await _pipe.DisposeAsync().ConfigureAwait(false);
+            await _writer.DisposeAsync().ConfigureAwait(false);
 #endif
+        }
+        catch (IOException exception)
+        {
+            _logger.LogDebug(exception, "Worker '{PipeName}' pipe closed while disposing its writer", PipeName);
+        }
+        finally
+        {
+#if NETSTANDARD2_0
+            _pipe.Dispose();
+#else
+            await _pipe.DisposeAsync().ConfigureAwait(false);
+#endif
+        }
 
         GC.SuppressFinalize(this);
 

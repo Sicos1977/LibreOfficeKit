@@ -218,8 +218,14 @@ internal static class Program
 
             logger.LogInformation("Found LibreOffice at '{InstallPath}'", installPath);
             using var office = Instance.Create(installPath, logger, userProfilePath);
-            using var document = office.DocumentLoad(inputFile);
             outputFile ??= Path.ChangeExtension(inputFile, ".pdf");
+            if (OfficeDocumentType.RequiresWindowsWorkaround(inputFile, office.ProductVersion, OperatingSystem.IsWindows()))
+            {
+                WindowsOfficeCli.Convert(installPath, userProfilePath, inputFile, outputFile, null);
+                logger.LogInformation("Conversion successful");
+                return 0;
+            }
+            using var document = office.DocumentLoad(inputFile);
             var success = document.SaveAs(outputFile, "pdf");
 
             if (success)

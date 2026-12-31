@@ -96,6 +96,8 @@ internal sealed class Instance : IDisposable
     /// </summary>
     private bool _disposed;
 
+    internal Version? ProductVersion { get; private set; }
+
     /// <summary>
     ///     Optional logger for callback events.
     /// </summary>
@@ -464,6 +466,12 @@ internal sealed class Instance : IDisposable
                 _logger?.LogWarning("Failed to parse version info JSON '{VersionInfoJson}'", versionInfoJson);
                 return;
             }
+
+            var versionText = versionInfo.FullVersion;
+            var end = 0;
+            while (end < versionText.Length && (char.IsDigit(versionText[end]) || versionText[end] == '.')) end++;
+            versionText = versionText.Substring(0, end).TrimEnd('.');
+            if (Version.TryParse(versionText, out var version)) ProductVersion = version;
 
             // Log structured version information
             _logger?.LogInformation("Version info - name: '{ProductName}', version: '{FullVersion}', build: '{BuildId}'",
@@ -864,7 +872,7 @@ internal sealed class Instance : IDisposable
             throw new FileNotFoundException("Input file not found", inputFile);
         }
         
-        TrimMemory();
+        //TrimMemory();
 
         // .~lock.test.xlsx#
         var lockFile = Path.Combine(inputFileInfo.DirectoryName ?? string.Empty, $".~lock.{inputFileInfo.Name}#");
@@ -999,7 +1007,7 @@ internal sealed class Instance : IDisposable
     ///     so LOK can fall back to auto-detection.
     /// </summary>
     /// <param name="inputFile">The path to the input file for which to determine the filter name.</param>
-    private static string? GetFilterName(FileInfo inputFile)
+    internal static string? GetFilterName(FileInfo inputFile)
     {
         var ext = inputFile.Extension.ToLowerInvariant();
         return ext switch
@@ -1073,6 +1081,7 @@ internal sealed class Instance : IDisposable
             ".potx"   => "Impress MS PowerPoint 2007 XML Template",
             ".potm"   => "Impress MS PowerPoint 2007 XML Template",
             ".ppsx"   => "Impress MS PowerPoint 2007 XML",
+            ".ppsm"   => "Impress MS PowerPoint 2007 XML",
             ".fodp"   => "OpenDocument Presentation Flat XML",
             ".uop"    => "UOF Presentation",
             ".sxi"    => "StarImpress 5.5",

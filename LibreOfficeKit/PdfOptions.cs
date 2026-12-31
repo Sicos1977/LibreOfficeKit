@@ -37,6 +37,12 @@ public class PdfOptions
 {
     #region Properties
     /// <summary>
+    ///     Gets or sets whether <see cref="Converter"/> preserves cached DOC and DOCX field results before conversion.
+    ///     Page-number fields remain dynamic. This option is disabled by default.
+    /// </summary>
+    public bool FlattenWordFields { get; set; }
+
+    /// <summary>
     ///     Gets or sets whether to use lossless (PNG) compression for images.
     /// </summary>
     public bool UseLosslessCompression { get; set; }
@@ -235,7 +241,13 @@ public class PdfOptions
     ///     Converts the PDF options to a LibreOffice filter options string suitable for the <c>saveAs</c> API.
     /// </summary>
     /// <returns>A filter options string for the LOK saveAs call.</returns>
-    internal string ToFilterOptions()
+    internal string ToFilterOptions() => string.Join(",", GetFilterOptions());
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <returns></returns>
+    private List<string> GetFilterOptions()
     {
         Validate();
 
@@ -246,10 +258,13 @@ public class PdfOptions
         {
             if (Compression.UseLosslessCompression.HasValue)
                 parts.Add($"UseLosslessCompression={BoolStr(Compression.UseLosslessCompression.Value)}");
+
             if (Compression.Quality.HasValue)
                 parts.Add($"Quality={Compression.Quality.Value}");
+
             if (Compression.ReduceImageResolution.HasValue)
                 parts.Add($"ReduceImageResolution={BoolStr(Compression.ReduceImageResolution.Value)}");
+
             if (Compression.MaxImageResolution.HasValue)
                 parts.Add($"MaxImageResolution={Compression.MaxImageResolution.Value}");
         }
@@ -278,14 +293,10 @@ public class PdfOptions
                 parts.Add("UseTaggedPDF=true");
             }
             else
-            {
                 parts.Add($"SelectPdfVersion={(int)PdfVersion.Value}");
-            }
         }
         else if (PdfACompliance != PdfACompliance.None)
-        {
             parts.Add($"SelectPdfVersion={(int)PdfACompliance}");
-        }
 
         // Security
         if (Security != null)
@@ -337,7 +348,39 @@ public class PdfOptions
         if (InitialView != InitialView.Default)
             parts.Add($"InitialView={(int)InitialView}");
 
-        return string.Join(",", parts);
+        return parts;
+    }
+
+    internal string ToCliFilterOptions()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            var written = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var part in GetFilterOptions())
+            {
+                var separator = part.IndexOf('=');
+                var name = part.Substring(0, separator);
+                if (!written.Add(name)) continue;
+                var value = part.Substring(separator + 1);
+                var type = name switch
+                {
+                    "DocumentOpenPassword" or "PermissionPassword" or "Watermark" or "PageRange" or "PageSize" or "PageOrientation" => "string",
+                    "Quality" or "MaxImageResolution" or "SelectPdfVersion" or "Printing" or "Changes" or "InitialView" => "long",
+                    "UseLosslessCompression" or "ReduceImageResolution" or "ExportBookmarks" or "ExportNotes" or "UseTaggedPDF" or
+                    "ExportFormFields" or "SinglePageSheets" or "PDFUACompliance" or "EncryptFile" or "RestrictPermissions" or
+                    "EnableCopyingOfContent" or "EnableTextAccessForAccessibilityTools" => "boolean",
+                    _ => throw new InvalidOperationException($"Unsupported CLI PDF filter option '{name}'.")
+                };
+                writer.WriteStartObject(name == "Watermark" ? "TiledWatermark" : name);
+                writer.WriteString("type", type);
+                writer.WriteString("value", value);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
     #endregion
 

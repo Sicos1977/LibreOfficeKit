@@ -9,9 +9,9 @@ multi-process worker pool for safe concurrent conversions.
 
 # Using it on Windows
 
-At the moment this package does not work with Excel and Powerpoint files on Windows, I have raised a ticket for this --> https://bugs.documentfoundation.org/show_bug.cgi?id=172283
+For Microsoft Excel and PowerPoint documents on Windows with LibreOffice 26.8.0.3 or later, the converter automatically uses LibreOffice's headless executable to work around [LibreOffice bug 172283](https://bugs.documentfoundation.org/show_bug.cgi?id=172283). The public conversion API remains unchanged; earlier versions and other platforms continue to use LibreOfficeKit.
 
-Update: It seems to be a problem with LibreOffice versions newer than 25.2.6.2, so if you install this version it will work
+**PDF password security:** LibreOffice's command-line PDF export receives filter options as process arguments. When this workaround is used with PDF encryption or permission passwords, those passwords can be visible to local process-monitoring tools and other processes with access to the command line.
 
 ## Documentation
 
@@ -98,6 +98,15 @@ var options = new PdfOptions
 
 await converter.ConvertToPdfAsync("input.docx", "output.pdf", pdfOptions: options);
 ```
+
+### Preserve cached Word field results
+
+```csharp
+var options = new PdfOptions { FlattenWordFields = true };
+await converter.ConvertToPdfAsync("input.docx", "output.pdf", options: options);
+```
+
+This opt-in setting replaces Word DOCX and supported Word 97–2003 DOC fields with their saved results on a temporary copy before conversion. `PAGE`, `NUMPAGES`, and `SECTIONPAGES` remain dynamic. Saved results may be stale. Binary DOC preprocessing uses zero-width characters to preserve text offsets; soft hyphens in compressed text may affect line wrapping. Unsupported, encrypted, or invalid Word files fall back to the original with a warning. This setting applies to `Converter.ConvertToPdfAsync`, not `Document.SaveAs`. The Open XML SDK and OpenMcdf are dependencies of the core library.
 
 ### Using a preset
 
@@ -201,6 +210,16 @@ When a timeout is specified, the library enforces it at multiple stages:
 5. **IPC communication**: Sending requests and reading responses
 
 If any stage exceeds the remaining time budget, a `TimeoutException` is thrown immediately.
+A worker that times out during a conversion is killed and not returned to the pool.
+
+### Recycling the pool
+
+`RecycleAsync` kills all workers at once and starts new hot standby workers. Conversions that are
+running at that moment fail with a `ConversionFailedException`.
+
+```csharp
+await converter.RecycleAsync();
+```
 
 ## PdfOptions Reference
 

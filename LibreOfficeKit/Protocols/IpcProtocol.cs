@@ -33,7 +33,10 @@ namespace LibreOfficeKit.Protocols;
 /// <param name="inputFile">Path to the input document.</param>
 /// <param name="outputFile">Path where the PDF will be written.</param>
 /// <param name="filterOptions">Optional LibreOffice filter options string passed to <c>saveAs</c>.</param>
-internal sealed class ConvertRequest(string inputFile, string outputFile, string? filterOptions = null) : WorkerRequest
+/// <param name="cliFilterOptions">Optional JSON filter options for command-line PDF export.</param>
+/// <param name="cliWorkspace">Host-owned temporary workspace for command-line conversion.</param>
+/// <param name="cliStagingFile">Host-owned output staging file.</param>
+internal sealed class ConvertRequest(string inputFile, string outputFile, string? filterOptions = null, string? cliFilterOptions = null, string? cliWorkspace = null, string? cliStagingFile = null) : WorkerRequest
 {
     #region Properties
     /// <summary>
@@ -50,5 +53,14 @@ internal sealed class ConvertRequest(string inputFile, string outputFile, string
     ///     Optional LibreOffice filter options string passed to the native <c>saveAs</c> function.
     /// </summary>
     public string? FilterOptions { get; } = filterOptions;
+
+    /// <summary>Optional JSON filter options for command-line PDF export.</summary>
+    public string? CliFilterOptions { get; } = cliFilterOptions;
+
+    /// <summary>Host-owned temporary workspace for command-line conversion.</summary>
+    public string? CliWorkspace { get; } = cliWorkspace;
+
+    /// <summary>Host-owned output staging file.</summary>
+    public string? CliStagingFile { get; } = cliStagingFile;
     #endregion
 }

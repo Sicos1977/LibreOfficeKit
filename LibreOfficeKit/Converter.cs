@@ -339,6 +339,9 @@ public class Converter : IAsyncDisposable
         if (_disposed) throw new ObjectDisposedException(GetType().FullName);
 
         ILogger? oldLogger = null;
+        string? flattenedDirectory = null;
+        string? cliWorkspace = null;
+        string? cliStagingFile = null;
 
         try
         {
@@ -358,19 +361,31 @@ public class Converter : IAsyncDisposable
 
             inputFile = Path.GetFullPath(inputFile);
             outputFile = Path.GetFullPath(outputFile);
+            DateTime? deadline = DateTime.UtcNow.Add(timeout.Value);
 
             _logger.LogInformation("Converting '{InputFile}' to PDF -> '{OutputFile}'", inputFile, outputFile);
+            if (options?.FlattenWordFields == true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                inputFile = PrepareWordFields(inputFile, _logger, out flattenedDirectory);
+            }
 
             var outputDir = Path.GetDirectoryName(outputFile);
             if (outputDir != null && !Directory.Exists(outputDir))
                 Directory.CreateDirectory(outputDir);
 
-            DateTime? deadline = DateTime.UtcNow.Add(timeout.Value);
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && OfficeDocumentType.IsExcelOrPowerPoint(inputFile))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                cliWorkspace = WindowsOfficeCli.CreateOwnedWorkspace(_userProfilePath);
+                cliStagingFile = WindowsOfficeCli.CreateOwnedStagingFile(outputFile);
+            }
 
             await ExecuteOnWorkerAsync(async worker =>
             {
                 _logger.LogDebug("Dispatching conversion to worker '{PipeName}'", worker.PipeName);
-                var request = new ConvertRequest(inputFile, outputFile, options?.ToFilterOptions());
+                var cliOptions = cliWorkspace != null ? options?.ToCliFilterOptions() : null;
+                var request = new ConvertRequest(inputFile, outputFile, options?.ToFilterOptions(), cliOptions, cliWorkspace, cliStagingFile);
                 var requestTimeout = GetRemainingTimeout(deadline.Value);
 
                 if (requestTimeout <= TimeSpan.Zero)
@@ -399,13 +414,58 @@ public class Converter : IAsyncDisposable
         }
         finally
         {
+            if (cliStagingFile != null) TryDeleteFile(cliStagingFile);
+            if (cliWorkspace != null) await CleanupCliWorkspaceAsync(cliWorkspace).ConfigureAwait(false);
+            if (flattenedDirectory != null)
+            {
+                try
+                {
+                    Directory.Delete(flattenedDirectory, true);
+                }
+                catch (IOException exception)
+                {
+                    _logger.LogWarning(exception, "Failed to remove temporary Word document directory '{Directory}'", flattenedDirectory);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    _logger.LogWarning(exception, "Failed to remove temporary Word document directory '{Directory}'", flattenedDirectory);
+                }
+            }
             if (oldLogger != null)
             {
                 _logger = oldLogger;
             }   
         }
     }
+    #endregion
 
+    private async Task CleanupCliWorkspaceAsync(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, true);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+            catch (IOException exception)
+            {
+                _logger.LogWarning(exception, "Failed to remove temporary LibreOffice CLI workspace '{Directory}'", path);
+                return;
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                _logger.LogWarning(exception, "Failed to remove temporary LibreOffice CLI workspace '{Directory}'", path);
+                return;
+            }
+        }
+    }
+
+    #region ConvertToPdfAsync
     /// <summary>
     ///     Converts a document to PDF using streams.
     ///     The input stream is written to a temp file, converted, then the output
@@ -433,14 +493,16 @@ public class Converter : IAsyncDisposable
             using (var inputFileStream = File.Create(tempInputFile))
                 await inputStream.CopyToAsync(inputFileStream).ConfigureAwait(false);
 
-            await ConvertToPdfAsync(tempInputFile, tempOutputFile, timeout, options).ConfigureAwait(false);
+            tempInputFile = PrepareStreamInput(tempInputFile);
+            await ConvertToPdfAsync(tempInputFile, tempOutputFile, timeout, options, logger).ConfigureAwait(false);
 
             using (var outputFileStream = File.OpenRead(tempOutputFile))
                 await outputFileStream.CopyToAsync(outputStream).ConfigureAwait(false);
 #else
-            await using var inputFileStream = File.Create(tempInputFile);
-            await inputStream.CopyToAsync(inputFileStream).ConfigureAwait(false);
+            await using (var inputFileStream = File.Create(tempInputFile))
+                await inputStream.CopyToAsync(inputFileStream).ConfigureAwait(false);
 
+            tempInputFile = PrepareStreamInput(tempInputFile);
             await ConvertToPdfAsync(tempInputFile, tempOutputFile, timeout, options, logger).ConfigureAwait(false);
 
             await using var outputFileStream = File.OpenRead(tempOutputFile);
@@ -452,6 +514,56 @@ public class Converter : IAsyncDisposable
         {
             TryDeleteFile(tempInputFile);
             TryDeleteFile(tempOutputFile);
+        }
+    }
+    #endregion
+
+    private string PrepareStreamInput(string path)
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return path;
+        try
+        {
+            var extension = OfficeDocumentType.GetStreamExtension(path);
+            if (extension == null) return path;
+            var renamed = Path.ChangeExtension(path, extension);
+            File.Move(path, renamed);
+            return renamed;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or OpenMcdf.FileFormatException)
+        {
+            _logger.LogWarning(exception, "Could not identify the input stream format; using LibreOffice auto-detection");
+            return path;
+        }
+    }
+
+    #region PrepareWordFields
+    /// <summary>Prepares a temporary flattened Word document or returns the original on failure.</summary>
+    internal static string PrepareWordFields(string inputFile, ILogger logger, out string? temporaryDirectory)
+    {
+        temporaryDirectory = null;
+        using var stream = File.OpenRead(inputFile);
+        var signature = new byte[8];
+        var read = stream.Read(signature, 0, signature.Length);
+        var binary = read >= 4 && signature[0] == 0xd0 && signature[1] == 0xcf && signature[2] == 0x11 && signature[3] == 0xe0;
+        var zip = read >= 4 && signature[0] == 0x50 && signature[1] == 0x4b && signature[2] == 0x03 && signature[3] == 0x04;
+        if (!binary && !zip) return inputFile;
+
+        var directory = Path.Combine(Path.GetTempPath(), $"lok_word_{Guid.NewGuid():N}");
+        var name = Path.GetFileNameWithoutExtension(inputFile) + (binary ? ".doc" : ".docx");
+        var copy = Path.Combine(directory, name);
+        try
+        {
+            Directory.CreateDirectory(directory);
+            temporaryDirectory = directory;
+            File.Copy(inputFile, copy);
+            if (binary) BinaryWordFieldFlattener.Flatten(copy);
+            else WordFieldFlattener.Flatten(copy);
+            return copy;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or DocumentFormat.OpenXml.Packaging.OpenXmlPackageException or System.Xml.XmlException or OpenMcdf.FileFormatException or OverflowException)
+        {
+            logger.LogWarning(exception, "Could not flatten Word fields in '{InputFile}'; using the original file", inputFile);
+            return inputFile;
         }
     }
     #endregion
@@ -495,6 +607,40 @@ public class Converter : IAsyncDisposable
     }
     #endregion
 
+    #region RecycleAsync
+    /// <summary>
+    ///     Kills all workers in the pool and starts new hot standby workers.
+    /// </summary>
+    /// <remarks>
+    ///     Conversions that are running at the moment of the call fail with a <see cref="ConversionFailedException" />.
+    /// </remarks>
+    public async Task RecycleAsync()
+    {
+        if (_disposed) throw new ObjectDisposedException(GetType().FullName);
+
+        _logger.LogInformation("Recycling the worker pool, killing {Count} worker(s)", _workers.Count);
+
+        foreach (var kvp in _workers)
+            kvp.Value.Kill();
+
+        // Busy workers are removed by the conversion that owns them, only the idle ones are removed here
+        var survivors = new List<WorkerHandle>();
+
+        while (_availableWorkers.TryTake(out var worker))
+        {
+            if (worker.IsAlive)
+                survivors.Add(worker);
+            else
+                await RemoveWorkerAsync(worker).ConfigureAwait(false);
+        }
+
+        foreach (var worker in survivors)
+            _availableWorkers.Add(worker);
+
+        await EnsureHotStandbyAsync().ConfigureAwait(false);
+    }
+    #endregion
+
     #region ExecuteOnWorkerAsync
     /// <summary>
     ///     Acquires an available worker, spawning one if needed, and executes the action. If all workers are busy and maxInstances is reached, queues until one is free.
@@ -505,7 +651,6 @@ public class Converter : IAsyncDisposable
     private async Task ExecuteOnWorkerAsync(Func<WorkerHandle, Task> action, DateTime? deadline = null, CancellationToken cancellationToken = default)
     {
         WorkerHandle? worker = null;
-        var workerFromWait = false;
 
         using var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
         var effectiveCancellationToken = linkedCancellationTokenSource.Token;
@@ -552,40 +697,15 @@ public class Converter : IAsyncDisposable
                             if (!signaled)
                                 throw new TimeoutException("Conversion timed out.");
 
+                            // A signal without an available worker is consumed, releasing it again would make this loop spin
                             if (!_availableWorkers.TryTake(out worker))
-                            {
-                                try
-                                {
-                                    _workerAvailable.Release();
-                                }
-                                catch (SemaphoreFullException)
-                                {
-                                    // Ignore if the semaphore is already at max count, which can happen in
-                                    // rare race conditions when multiple threads are spawning workers simultaneously.
-                                }
-
                                 continue;
-                            }
-                            workerFromWait = true;
                         }
                         else
                         {
                             await _workerAvailable.WaitAsync(effectiveCancellationToken).ConfigureAwait(false);
                             if (!_availableWorkers.TryTake(out worker))
-                            {
-                                try
-                                {
-                                    _workerAvailable.Release();
-                                }
-                                catch (SemaphoreFullException)
-                                {
-                                    // Ignore if the semaphore is already at max count, which can happen in
-                                    // rare race conditions when multiple threads are spawning workers simultaneously.
-                                }
-
                                 continue;
-                            }
-                            workerFromWait = true;
                         }
                     }
                 }
@@ -644,17 +764,15 @@ public class Converter : IAsyncDisposable
             {
                 await RemoveWorkerAsync(worker).ConfigureAwait(false);
 
-                if (workerFromWait)
+                // Wake a waiting caller so it can spawn a replacement
+                try
                 {
-                    try
-                    {
-                        _workerAvailable.Release();
-                    }
-                    catch (SemaphoreFullException)
-                    {
-                        // Ignore if the semaphore is already at max count, which can happen in
-                        // rare race conditions when multiple threads are spawning workers simultaneously.
-                    }
+                    _workerAvailable.Release();
+                }
+                catch (SemaphoreFullException)
+                {
+                    // Ignore if the semaphore is already at max count, which can happen in
+                    // rare race conditions when multiple threads are spawning workers simultaneously.
                 }
                 _ = EnsureHotStandbyAsync();
             }
@@ -852,7 +970,14 @@ public class Converter : IAsyncDisposable
     private async Task RemoveWorkerAsync(WorkerHandle worker)
 #endif
     {
-        _workers.TryRemove(worker.PipeName, out _);
+        // The worker may already have been removed by another caller
+        if (!_workers.TryRemove(worker.PipeName, out _))
+#if NETSTANDARD2_0
+            return Task.CompletedTask;
+#else
+            return;
+#endif
+
         lock (_scaleLock)
         {
             _totalWorkerCount = Math.Max(0, _totalWorkerCount - 1);
